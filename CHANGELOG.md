@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented here.
 
+## 0.18.0 - 2026-12-18
+
+- Verify local and SSH libraries against their catalogs, manifests, and study artifact metadata using `verify-public`.
+- Restore mismatched file modification times with `verify-public --repair-timestamps` after validating saved sizes and checksums.
+- Show verification status, grouped issue counts, and live terminal progress.
+- Run SSH verification in bounded batches and retry smaller batches if a probe process crashes.
+
 ## 0.17.0 - 2026-12-17
 
 - Compare public libraries by course and activity using local manifests or compressed SFTP, with suggested next commands.

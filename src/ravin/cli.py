@@ -33,6 +33,7 @@ from .server import _serve_library
 from .summarize import SummaryOptions, format_summary_result, summarize_courses
 from .sync_public import sync_public
 from .transcribe import TranscriptionOptions, format_transcription_result, transcribe_courses
+from .verify_public import VerificationProgress, format_verification, verify_public
 
 
 def _assessment_reference(value: str) -> int | str:
@@ -297,6 +298,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--manifest-only", action="store_true", help="compare saved metadata alone without checking backup files",
     )
 
+    verify_parser = subparsers.add_parser("verify-public", help="check a public library against its recorded file metadata")
+    verify_parser.add_argument("target", nargs="?", default="public", help="local library or SSH destination (USER@HOST:/path)")
+    verify_parser.add_argument("--json", action="store_true", help="print the verification report as JSON")
+    verify_parser.add_argument(
+        "--repair-timestamps", action="store_true", help="restore recorded modification times after verifying file metadata",
+    )
+
     serve_parser = subparsers.add_parser("serve", help="serve the public learning library locally")
     serve_parser.add_argument("--public", type=Path, default=Path("public"), help="public web root")
     serve_parser.add_argument("--host", default="127.0.0.1", help="local bind address")
@@ -426,6 +434,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else format_comparison(result))
             return 0
+
+        if args.command == "verify-public":
+            progress = VerificationProgress(sys.stderr) if sys.stderr.isatty() else None
+            try:
+                result = verify_public(args.target, repair_timestamps=args.repair_timestamps, progress=progress)
+            finally:
+                if progress:
+                    progress.close()
+            print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else format_verification(result))
+            return int(bool(result["issues"]))
 
         public = getattr(args, "public", Path("public")).expanduser().resolve()
         if not getattr(args, "dry_run", False) and args.command in {

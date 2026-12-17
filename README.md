@@ -150,6 +150,46 @@ targeted download with `--overwrite` and omit `--skip-backed-up`. Comparison lea
 untouched. Updating a backup is a separate step, and `sync-public` still requires
 rsync on both machines.
 
+## Verify a public library or backup
+
+```bash
+ravin verify-public
+ravin verify-public /path/to/another/public
+ravin verify-public 'ssh-alias:/path/to/backup/public' --json
+```
+
+Verification checks manifest links, file sizes and recorded modification times.
+It checks transcript and summary metadata against their recorded sources and
+verifies SHA-256 digests where recorded, including the input summaries for a
+course PDF. The default target is `public/` and neither library is modified.
+Missing metadata sources are reported, even when their media files were
+intentionally offloaded. Files outside the catalog and its referenced metadata
+are outside the scope of the check.
+
+For SSH targets, Ravin reads the manifests over SFTP and checks the files on
+the server with `stat` and a SHA-256 tool. It reads only the needed metadata
+and summary text back, so it can verify a backup without transferring course
+media or requiring rsync. The exit status is 1 if it finds an issue or
+cannot complete the check.
+
+The report starts with a pass or needs-attention status and counts issues by
+type. An interactive terminal shows progress for the file checks and source
+checksums on stderr as each SSH batch completes. JSON output includes the status, counts, and each
+issue's category.
+
+Use `--repair-timestamps` to restore recorded modification times after an
+older copy changed them:
+
+```bash
+ravin verify-public 'ssh-alias:/path/to/backup/public' --repair-timestamps
+```
+
+Ravin only repairs a file when it matches the recorded size and any recorded
+checksum, and the recorded timestamps agree. It leaves file contents and
+manifests alone. Older SSH hosts with BusyBox `touch` may also update the
+file's access time. JSON output records the previous and restored modification
+times for each repair.
+
 `scan` replaces the former separate course-listing, file-listing, and library-generation commands. It reads the LMS structure, reconciles everything already present on disk, and writes the JSON manifests consumed by the static site.
 
 When an LMS activity redirects to a file, online scanning uses the file's response headers. Use `ravin download COURSE_ID` to transfer the file contents.
@@ -580,6 +620,7 @@ ravin export [--output ARCHIVE.zip] [--include-videos] [--public PATH]
 ravin import URL [--timeout SECONDS] [--json] [--public PATH]
 ravin sync-public [--destination USER@HOST:PATH] [--dry-run] [--delete] [--public PATH]
 ravin compare-public [COURSE_ID ...] [--backup PATH_OR_SSH_DESTINATION] [--manifest-only] [--json] [--public PATH]
+ravin verify-public [PATH_OR_SSH_DESTINATION] [--repair-timestamps] [--json]
 ravin serve [--host ADDRESS] [--port PORT] [--open] [--public PATH]
 ```
 

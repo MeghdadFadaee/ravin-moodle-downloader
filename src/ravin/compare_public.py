@@ -44,16 +44,20 @@ def _positive_id(value: Any) -> int | None:
     return None
 
 
-def _catalog_ids(root: Path) -> set[int]:
+def _catalog_entries(root: Path) -> dict[int, dict[str, Any]]:
     path = root / "courses" / "catalog.json"
     courses = _objects(_read_object(path).get("courses"), f"courses in {path}")
-    ids = set()
+    entries = {}
     for course in courses:
         course_id = _positive_id(course.get("id"))
-        if course_id is None or course_id in ids:
+        if course_id is None or course_id in entries:
             raise MoodleError(f"invalid or duplicate course ID in {path}")
-        ids.add(course_id)
-    return ids
+        entries[course_id] = course
+    return entries
+
+
+def _catalog_ids(root: Path) -> set[int]:
+    return set(_catalog_entries(root))
 
 
 def _manifest(root: Path, course_id: int) -> dict[str, Any]:
@@ -95,13 +99,16 @@ def _backup_target(backup: str) -> tuple[str, str] | None:
     return host, remote
 
 
-def _backup_courses(backup: str, selected: set[int]) -> tuple[set[int], dict[int, dict[str, Any]]]:
+def _library_manifests(
+    backup: str, selected: set[int],
+) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
     target = _backup_target(backup)
     if not target:
         root = Path(backup).expanduser().resolve()
-        ids = _catalog_ids(root)
+        catalog = _catalog_entries(root)
+        ids = set(catalog)
         requested = selected & ids if selected else ids
-        return ids, {course_id: _manifest(root, course_id) for course_id in sorted(requested)}
+        return catalog, {course_id: _manifest(root, course_id) for course_id in sorted(requested)}
 
     host, remote = target
     executable = shutil.which("sftp")
@@ -110,11 +117,17 @@ def _backup_courses(backup: str, selected: set[int]) -> tuple[set[int], dict[int
     with TemporaryDirectory(prefix="ravin-compare-") as directory:
         root = Path(directory)
         _sftp_get(executable, host, remote, root, ["courses/catalog.json"])
-        ids = _catalog_ids(root)
+        catalog = _catalog_entries(root)
+        ids = set(catalog)
         requested = sorted(selected & ids if selected else ids)
         if requested:
             _sftp_get(executable, host, remote, root, [f"courses/{course_id}/manifest.json" for course_id in requested])
-        return ids, {course_id: _manifest(root, course_id) for course_id in requested}
+        return catalog, {course_id: _manifest(root, course_id) for course_id in requested}
+
+
+def _backup_courses(backup: str, selected: set[int]) -> tuple[set[int], dict[int, dict[str, Any]]]:
+    catalog, courses = _library_manifests(backup, selected)
+    return set(catalog), courses
 
 
 def _activities(course: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:

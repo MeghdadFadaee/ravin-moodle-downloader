@@ -5,6 +5,7 @@ import base64
 import hashlib
 from html import escape
 from pathlib import Path
+from typing import Iterable
 import tempfile
 from urllib.parse import unquote
 
@@ -35,10 +36,16 @@ def summary_sources(public: Path, course: dict) -> list[tuple[str, str, Path]]:
 
 
 def source_digest(course: dict, sources: list[tuple[str, str, Path]]) -> str:
-    digest = hashlib.sha256(str(course.get("fullname", "")).encode())
-    for chapter, title, path in sources:
+    return source_digest_bytes(
+        str(course.get("fullname", "")), ((chapter, title, path.read_bytes()) for chapter, title, path in sources),
+    )
+
+
+def source_digest_bytes(fullname: str, sources: Iterable[tuple[str, str, bytes]]) -> str:
+    digest = hashlib.sha256(fullname.encode())
+    for chapter, title, data in sources:
         digest.update((chapter + "\0" + title + "\0").encode())
-        digest.update(path.read_bytes())
+        digest.update(data)
     return digest.hexdigest()
 
 
