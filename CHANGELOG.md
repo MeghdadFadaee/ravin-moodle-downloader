@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here.
 
+## 0.20.0 - 2026-12-18
+
+- Redesign the Persian RTL library with illustrated covers, global search, chapter navigation and mobile study controls.
+- Add a dedicated lesson reader with media playback, Markdown, focus mode, bookmarks, local progress and resume links.
+- Bundle offline fonts, icons and a shared social preview with configurable deployment URLs.
+
 ## 0.19.0 - 2026-12-18
 
 - Restore verified files and damaged library metadata from a trusted library with `verify-public --repair-from`.

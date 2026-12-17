@@ -579,7 +579,19 @@ ravin scan
 ravin serve --open
 ```
 
-The site provides course search, chapter grouping, local availability and artifact states, current and archived file playback, document and assessment links, transcript and summary readers, Markdown question rendering, dark mode, and browser-local completion checkboxes.
+The Persian RTL interface supports global course, chapter, lesson and filename search, cover and list layouts, and filters within each course. Open a lesson to watch or listen alongside summaries, transcripts and exam questions. The reader offers text search, a heading index, code copying, focus mode and typography controls. Expand resource details to access archived versions. The current media and older copies play separately.
+
+Study progress is marked manually. Completion, bookmarks, theme, recent lessons, reading positions and playback times stay in this browser on this origin. Download counts reflect the latest scan. A mirror without videos can still display the available texts. Fonts, icons and markdown-it 14.3.4 are served locally with their licenses.
+
+Direct lesson links use `course.html?id=44#item=ABC&view=summary`. Recipients need access to the same library. Both pages use a common social card without course details. To configure absolute Open Graph and X image URLs, run this after copying or syncing the UI to a deployment directory, including any URL prefix:
+
+```bash
+python3 scripts/configure_sharing.py --public /srv/library/public --base-url https://library.example/study/
+```
+
+This rewrites preview metadata in both HTML files. Local use requires no configuration. External previews require the page HTML and image to be reachable by the crawler. Keep private manifests, course files and exports access-controlled.
+
+Browser tests use synthetic fixtures and Playwright Chromium. Install the browser with `python3 -m playwright install chromium` to include these tests.
 
 The layout is:
 
@@ -587,7 +599,7 @@ The layout is:
 public/
 ├── index.html                 # tracked UI
 ├── course.html                # tracked UI
-├── assets/                    # tracked CSS and JavaScript
+├── assets/                    # tracked scripts, CSS, fonts, icons and preview
 └── courses/                   # Git-ignored private/generated data
     ├── catalog.json
     └── COURSE_ID/
@@ -598,7 +610,7 @@ public/
                 └── artifacts/
 ```
 
-Only `public/courses/` is ignored: contributors can safely commit changes to the shared HTML, CSS, and JavaScript without publishing their enrollments or downloaded material. Manifests never contain passwords, cookies, session tokens, protected file URLs, or machine-specific absolute paths.
+Private `public/courses/` and `public/exports/` are ignored: contributors can safely commit changes to the shared HTML, CSS, and JavaScript without publishing their enrollments or downloaded material. Manifests never contain passwords, cookies, session tokens, protected file URLs, or machine-specific absolute paths.
 
 ### Nginx
 

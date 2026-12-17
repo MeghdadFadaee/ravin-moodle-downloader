@@ -4,5 +4,8 @@ include CONTRIBUTING.md
 include SECURITY.md
 include CHANGELOG.md
 include .env.example
-recursive-include public *.html *.css *.js
+prune public
+include public/index.html public/course.html
+graft public/assets
+include scripts/configure_sharing.py
 recursive-include tests *.py

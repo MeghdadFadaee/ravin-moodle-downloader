@@ -1,65 +1,40 @@
 <!doctype html>
-<html lang="en">
+<html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A private, local library for downloaded course materials.">
-  <title>Learning Library</title>
-  <link rel="stylesheet" href="assets/styles.css?v=course-pdf-3">
-  <script src="assets/app.js?v=0.16.4" defer></script>
+  <title>کتابخانهٔ راوین</title>
+  <meta name="description" content="کتابخانهٔ راوین برای تماشای درس‌ها، مطالعهٔ خلاصه‌ها و مرور آزمون‌ها">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="fa_IR">
+  <meta property="og:site_name" content="کتابخانهٔ راوین">
+  <meta property="og:title" content="کتابخانهٔ راوین">
+  <meta property="og:description" content="درس‌ها، جزوه‌ها و آزمون‌ها در یک کتابخانهٔ فارسی">
+  <meta property="og:url" content="./">
+  <meta property="og:image" content="assets/share.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="نشان کتابخانهٔ راوین و تصویرسازی هندسی صفحات کتاب">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="کتابخانهٔ راوین">
+  <meta name="twitter:description" content="درس‌ها، جزوه‌ها و آزمون‌ها در یک کتابخانهٔ فارسی">
+  <meta name="twitter:image" content="assets/share.png">
+  <meta name="twitter:image:alt" content="نشان کتابخانهٔ راوین و تصویرسازی هندسی صفحات کتاب">
+  <link rel="icon" sizes="16x16" href="assets/icon-16.png">
+  <link rel="icon" sizes="32x32" href="assets/icon-32.png">
+  <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <link rel="manifest" href="assets/site.webmanifest">
+  <link rel="stylesheet" href="assets/styles.css?v=0.20.0">
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem('ravin-library-theme') || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light') } catch {}</script>
+  <script type="module" src="assets/app.js?v=0.20.0"></script>
 </head>
 <body data-page="index">
-  <header class="topbar">
-    <a class="brand" href="index.html" aria-label="Learning Library home">
-      <span class="brand-mark" aria-hidden="true">R</span>
-      <span>Learning Library</span>
-    </a>
-    <button class="icon-button" id="themeToggle" type="button" aria-label="Toggle color theme">◐</button>
-  </header>
-
-  <main>
-    <section class="hero" aria-labelledby="pageTitle">
-      <div>
-        <p class="eyebrow">Your offline study space</p>
-        <h1 id="pageTitle">Pick up where you left off.</h1>
-        <p class="hero-copy">Every course, lesson, video, and document—organized around the work you want to finish.</p>
-      </div>
-      <div class="hero-orbit" aria-hidden="true">
-        <span class="orbit-number" id="heroPercent">0%</span>
-        <span class="orbit-label">available offline</span>
-      </div>
-    </section>
-
-    <section class="stat-grid" aria-label="Library summary">
-      <article class="stat-card"><span class="stat-label">Courses</span><strong id="courseCount">—</strong></article>
-      <article class="stat-card"><span class="stat-label">Resources</span><strong id="resourceCount">—</strong></article>
-      <article class="stat-card"><span class="stat-label">Downloaded</span><strong id="downloadedCount">—</strong></article>
-      <article class="stat-card"><span class="stat-label">Library size</span><strong id="librarySize">—</strong></article>
-    </section>
-
-    <section class="library-section" aria-labelledby="coursesHeading">
-      <div class="section-heading">
-        <div>
-          <p class="eyebrow">Course collection</p>
-          <h2 id="coursesHeading">Your courses</h2>
-        </div>
-        <label class="search-box">
-          <span aria-hidden="true">⌕</span>
-          <span class="sr-only">Search courses</span>
-          <input id="courseSearch" type="search" placeholder="Search courses" autocomplete="off">
-        </label>
-      </div>
-      <div class="course-grid" id="courseGrid" aria-live="polite"></div>
-      <div class="empty-state" id="emptyCourses" hidden>
-        <strong>No matching courses</strong>
-        <span>Try a different search phrase.</span>
-      </div>
-    </section>
-  </main>
-
-  <footer>
-    <span>Private library generated from your authorized LMS access.</span>
-    <span id="generatedAt"></span>
-  </footer>
+  <a class="skip" href="#main">رفتن به محتوا</a>
+  <header id="header"></header>
+  <main id="main" tabindex="-1"><p role="status">در حال بارگذاری…</p></main>
+  <dialog id="panel" aria-labelledby="panelTitle"></dialog>
+  <div id="toast" role="status"></div>
 </body>
 </html>

@@ -671,14 +671,6 @@ class ParserTests(unittest.TestCase):
             self.assertEqual(reused, destination)
             self.assertEqual(client.request_headers, [])
 
-    def test_public_library_renders_current_and_archived_versions(self):
-        script = (Path(__file__).resolve().parents[1] / "public" / "assets" / "app.js").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("current-version-badge", script)
-        self.assertIn("archivedVersions", script)
-        self.assertIn("Play archived", script)
-
     def test_interrupted_download_retries_with_range(self):
         first = _FakeResponse(
             [
