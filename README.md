@@ -100,6 +100,56 @@ mirror of non-video files is required.
 
 The original `./sync-public.sh` entry point remains available for compatibility.
 
+## Compare a public library with a backup
+
+Scan Moodle first if you want to compare its latest activity list with the backup:
+
+```bash
+ravin scan
+ravin compare-public --backup 'ssh-alias:/path/to/backup/public'
+```
+
+For SSH backups, Ravin uses compressed SFTP to copy only the catalog and course
+manifests to a temporary directory. It checks matching file paths using one
+read-only SSH shell session. Use `--manifest-only` for an SFTP-only account or
+to compare metadata without checking file paths. You can also pass a
+local backup directory, or set `SYNC_PUBLIC_DESTINATION` and omit `--backup`.
+Use `--public PATH` for another local library and pass course IDs to limit the
+comparison and manifest transfers.
+
+The report groups files by Moodle activity ID so reordering or moving an activity
+doesn't count as removing and adding it. It reports activities found only on one side,
+changes in recorded metadata and learning state, and suggested commands for local
+downloads or study artifacts. Use `--json` for machine-readable output. The report
+reflects the last saved manifests on each side. By default, suggested downloads
+exclude files with matching course and activity IDs, filenames and known sizes
+whose paths still exist on the backup. The path check does not verify file
+contents or discover unlisted backup files.
+
+To act on a suggested download, use the activity IDs from the report:
+
+```bash
+ravin download 44 --activity 101 --activity 102 \
+  --skip-backed-up 'ssh-alias:/path/to/backup/public'
+```
+
+Preview the full course before downloading:
+
+```bash
+ravin download 44 --dry-run --skip-backed-up 'ssh-alias:/path/to/backup/public'
+```
+
+The preview reads the current Moodle file list and checks local and backup files.
+It lists files Ravin would download or try to resume and counts skipped files.
+It leaves course files and manifests untouched. Use `--activity` to preview
+selected activities or `--json` for machine-readable output.
+
+This keeps the normal skip and resume behavior and leaves backup-only copies on
+the backup. For a known replacement that has the same filename and size, run a
+targeted download with `--overwrite` and omit `--skip-backed-up`. Comparison leaves both libraries
+untouched. Updating a backup is a separate step, and `sync-public` still requires
+rsync on both machines.
+
 `scan` replaces the former separate course-listing, file-listing, and library-generation commands. It reads the LMS structure, reconciles everything already present on disk, and writes the JSON manifests consumed by the static site.
 
 When an LMS activity redirects to a file, online scanning uses the file's response headers. Use `ravin download COURSE_ID` to transfer the file contents.
@@ -520,7 +570,7 @@ When an older generated `library/courses.json` exists and `public/` has no manif
 ravin login
 ravin scan [COURSE_ID ...] [--offline] [--json] [--public PATH]
 ravin completion [bash|zsh] [--install]
-ravin download COURSE_ID [--overwrite] [--retries N] [--json] [--public PATH]
+ravin download COURSE_ID [--activity ID ...] [--skip-backed-up BACKUP] [--dry-run] [--overwrite] [--retries N] [--json] [--public PATH]
 ravin transcribe [COURSE_ID ...] [--model MODEL] [--device DEVICE] [--language LANGUAGE]
 ravin summarize [COURSE_ID ...] [--model MODEL] [--retries N] [--timeout SECONDS]
 ravin questions [COURSE_ID] [ACTIVITY_OR_ASSESSMENT_ID] [QUESTIONS.md] [--file ATTACHMENT ...]
@@ -529,6 +579,7 @@ ravin recording [COURSE_ID] [ACTIVITY_ID] [VIDEO]
 ravin export [--output ARCHIVE.zip] [--include-videos] [--public PATH]
 ravin import URL [--timeout SECONDS] [--json] [--public PATH]
 ravin sync-public [--destination USER@HOST:PATH] [--dry-run] [--delete] [--public PATH]
+ravin compare-public [COURSE_ID ...] [--backup PATH_OR_SSH_DESTINATION] [--manifest-only] [--json] [--public PATH]
 ravin serve [--host ADDRESS] [--port PORT] [--open] [--public PATH]
 ```
 

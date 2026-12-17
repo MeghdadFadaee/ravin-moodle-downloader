@@ -26,6 +26,28 @@ from .paths import (
     _unique,
 )
 
+
+def download_destination(item: FileItem, library: Path) -> Path:
+    activity = _clean_name(item.activity, "activity")
+    return _activity_root(library, item) / "files" / _clean_name(item.filename, activity)
+
+
+def existing_download(
+    item: FileItem, destination: Path, previous_directories: tuple[Path, ...] = (),
+) -> Path | None:
+    legacy = _legacy_mojibake_name(destination.name, _clean_name(item.activity, "activity"))
+    filenames = (destination.name, legacy) if legacy else (destination.name,)
+    for filename in filenames:
+        for directory in (destination.parent, *previous_directories):
+            path = directory / filename
+            if path.exists():
+                if item.filesize is None or path.stat().st_size == item.filesize:
+                    return path
+                # The canonical file takes precedence when old bundles are merged.
+                break
+    return None
+
+
 class MoodleClient:
     def __init__(
         self,
@@ -517,8 +539,8 @@ class MoodleClient:
         retry_delay: float = 1.0,
     ) -> Path:
         activity = _clean_name(item.activity, "activity")
-        activity_directory = _activity_root(library, item)
-        directory = activity_directory / "files"
+        destination = download_destination(item, library)
+        directory = destination.parent
         directory.mkdir(parents=True, exist_ok=True)
 
         url = item.url
@@ -528,16 +550,9 @@ class MoodleClient:
             query.setdefault("token", self.token)
             url = parts._replace(query=urllib.parse.urlencode(query)).geturl()
 
-        suggested_filename = _clean_name(item.filename, activity)
-        destination = directory / suggested_filename
-        if destination.exists() and not overwrite:
-            if item.filesize is None or destination.stat().st_size == item.filesize:
-                return destination
-        legacy_name = _legacy_mojibake_name(suggested_filename, activity)
-        legacy_destination = directory / legacy_name if legacy_name else None
-        if legacy_destination and legacy_destination.exists() and not overwrite:
-            if item.filesize is None or legacy_destination.stat().st_size == item.filesize:
-                return legacy_destination
+        suggested_filename = destination.name
+        if not overwrite and (existing := existing_download(item, destination)) is not None:
+            return existing
         temporary = destination.with_name(destination.name + ".part")
         if overwrite:
             temporary.unlink(missing_ok=True)

@@ -90,6 +90,15 @@ def _activity_id(path: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def activity_bundle_directories(content_root: Path) -> dict[int, list[Path]]:
+    bundles: dict[int, list[Path]] = {}
+    if content_root.is_dir():
+        for path in sorted(content_root.iterdir(), key=lambda entry: entry.name.casefold()):
+            if path.is_dir() and not path.is_symlink() and (activity_id := _activity_id(path)) is not None:
+                bundles.setdefault(activity_id, []).append(path)
+    return bundles
+
+
 def _same_file(left: Path, right: Path) -> bool:
     if left.is_symlink() or right.is_symlink():
         return left.is_symlink() and right.is_symlink() and os.readlink(left) == os.readlink(right)
@@ -214,13 +223,7 @@ def repair_activity_layout(
             )
 
     def perform() -> LayoutRepairResult:
-        by_activity: dict[int, list[Path]] = {}
-        for path in content_root.iterdir():
-            if not path.is_dir() or path.is_symlink():
-                continue
-            activity_id = _activity_id(path)
-            if activity_id is not None:
-                by_activity.setdefault(activity_id, []).append(path)
+        by_activity = activity_bundle_directories(content_root)
 
         rekeyed = 0
         merged = 0
@@ -231,10 +234,7 @@ def repair_activity_layout(
             if activity_id <= 0:
                 continue
             canonical = content_root / canonical_key
-            sources = sorted(
-                (path for path in by_activity.get(activity_id, []) if path.name != canonical_key),
-                key=lambda path: path.name.casefold(),
-            )
+            sources = (path for path in by_activity.get(activity_id, []) if path.name != canonical_key)
             for source in sources:
                 try:
                     if not canonical.exists() and not canonical.is_symlink():

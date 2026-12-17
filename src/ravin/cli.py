@@ -17,12 +17,15 @@ from .auth import (
     _load_env_file,
     _save_env_values,
 )
-from .client import MoodleClient
+from .client import MoodleClient, download_destination, existing_download
+from .compare_public import backed_up_downloads, compare_public, format_comparison
 from .constants import DEFAULT_ENV_FILE, DEFAULT_RAVIN_LOGIN_URL, DEFAULT_SITE, ENV_KEYS, __version__
 from .exporter import export_courses, format_export_result
 from .importer import format_import_result, import_courses
+from .layout import activity_bundle_directories
 from .migration import migrate_library_to_public
-from .models import MoodleError
+from .models import FileItem, MoodleError
+from .paths import _course_content_root
 from .questions import format_questions_result, import_questions, questions_wizard
 from .recordings import format_recording_result, import_recording, recording_wizard
 from .scan import format_scan, scan_offline, scan_output, scan_remote, update_download_state
@@ -90,7 +93,18 @@ def build_parser() -> argparse.ArgumentParser:
     download_parser = subparsers.add_parser("download", help="scan and download files from one course")
     download_parser.add_argument("course_id", type=int)
     download_parser.add_argument("--public", type=Path, default=Path("public"), help="public web root")
+    download_parser.add_argument(
+        "--activity", action="append", type=int, metavar="ID",
+        help="download files from this Moodle activity only; repeat for more activities",
+    )
     download_parser.add_argument("--overwrite", action="store_true")
+    download_parser.add_argument(
+        "--skip-backed-up", metavar="BACKUP",
+        help="skip files with verified copies in a local or SSH backup library",
+    )
+    download_parser.add_argument(
+        "-n", "--dry-run", action="store_true", help="show planned downloads without transferring course files",
+    )
     download_parser.add_argument("--retries", type=int, default=5, help="retry interrupted files (default: 5)")
     download_parser.add_argument("--json", action="store_true", help="print downloaded paths as JSON")
 
@@ -268,6 +282,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="delete remote non-video files that are missing locally",
     )
 
+    compare_parser = subparsers.add_parser(
+        "compare-public",
+        help="compare two libraries using only their catalogs and course manifests",
+    )
+    compare_parser.add_argument("course_ids", nargs="*", type=int, metavar="COURSE_ID", help="compare only these courses")
+    compare_parser.add_argument(
+        "-d", "--backup", "--destination",
+        help="local backup directory or SSH destination (USER@HOST:/path); defaults to SYNC_PUBLIC_DESTINATION",
+    )
+    compare_parser.add_argument("--public", type=Path, default=Path("public"), help="local public web root")
+    compare_parser.add_argument("--json", action="store_true", help="print differences and next commands as JSON")
+    compare_parser.add_argument(
+        "--manifest-only", action="store_true", help="compare saved metadata alone without checking backup files",
+    )
+
     serve_parser = subparsers.add_parser("serve", help="serve the public learning library locally")
     serve_parser.add_argument("--public", type=Path, default=Path("public"), help="public web root")
     serve_parser.add_argument("--host", default="127.0.0.1", help="local bind address")
@@ -287,14 +316,13 @@ def _maybe_migrate(public: Path) -> None:
 
 def _authenticate(args: argparse.Namespace) -> tuple[MoodleClient, str]:
     args.env_values = _load_env_file(args.env_file)
+    persist = not getattr(args, "dry_run", False)
     saved_session = _browser_session_values(args, fresh=args.refresh_session)
     if args.browser_session or args.refresh_session or saved_session is not None:
-        return _authenticate_browser_session(args, saved_session)
+        return _authenticate_browser_session(args, saved_session, persist=persist)
     username, password = _credentials(args)
-    _save_env_values(
-        args.env_file,
-        {ENV_KEYS["username"]: username, ENV_KEYS["password"]: password},
-    )
+    if persist:
+        _save_env_values(args.env_file, {ENV_KEYS["username"]: username, ENV_KEYS["password"]: password})
     args.env_values.update({ENV_KEYS["username"]: username, ENV_KEYS["password"]: password})
     client = MoodleClient(args.site, username, password, web_only=args.web_only)
     try:
@@ -303,8 +331,53 @@ def _authenticate(args: argparse.Namespace) -> tuple[MoodleClient, str]:
         if "cloudflare requires a real browser session" not in str(exc).casefold():
             raise
         print("Cloudflare blocked password login; opening the authentication browser.", file=sys.stderr)
-        return _authenticate_browser_session(args)
+        return _authenticate_browser_session(args, persist=persist)
     return client, mode
+
+
+def _show_download_preview(
+    public: Path, course_id: int, files: list[FileItem], backed_up: set[FileItem], *, overwrite: bool, as_json: bool,
+) -> None:
+    bundles = activity_bundle_directories(_course_content_root(public, course_id))
+    planned = []
+    skipped_local = 0
+    for item in files:
+        destination = download_destination(item, public)
+        previous = tuple(
+            bundle / "files" for bundle in bundles.get(item.activity_id or 0, [])
+            if bundle != destination.parent.parent
+        )
+        if not overwrite and existing_download(item, destination, previous) is not None:
+            skipped_local += 1
+            continue
+        partial_bytes = 0
+        if not overwrite:
+            for directory in (destination.parent, *previous):
+                partial = directory / (destination.name + ".part")
+                if partial.is_file():
+                    partial_bytes = partial.stat().st_size
+                    break
+        planned.append({
+            "activity_id": item.activity_id,
+            "activity": item.activity,
+            "filename": item.filename,
+            "size_bytes": item.filesize,
+            "action": "resume" if partial_bytes else "download",
+        })
+    if as_json:
+        print(json.dumps({
+            "would_download": planned,
+            "skipped_local": skipped_local,
+            "skipped_backup": len(backed_up),
+        }, ensure_ascii=False, indent=2))
+        return
+    print(f"Dry run for course {course_id}")
+    print(f"Would download or resume {len(planned)} files. Skipping {len(backed_up)} on the backup "
+          f"and {skipped_local} already present locally.")
+    for entry in planned:
+        activity_id = entry["activity_id"] or "no ID"
+        size = f'{entry["size_bytes"]:,} bytes' if entry["size_bytes"] is not None else "size unknown"
+        print(f'  {entry["action"]} [{activity_id}] {entry["filename"]} ({size})')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -343,8 +416,19 @@ def main(argv: list[str] | None = None) -> int:
                 delete=args.delete,
             )
 
+        if args.command == "compare-public":
+            backup = args.backup or os.getenv("SYNC_PUBLIC_DESTINATION")
+            if not backup:
+                raise MoodleError("provide --backup or set SYNC_PUBLIC_DESTINATION")
+            ravin = ("ravin",) if args.site == DEFAULT_SITE else ("ravin", "--site", args.site)
+            result = compare_public(
+                args.public, backup, args.course_ids, ravin=ravin, manifest_only=args.manifest_only,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else format_comparison(result))
+            return 0
+
         public = getattr(args, "public", Path("public")).expanduser().resolve()
-        if args.command in {
+        if not getattr(args, "dry_run", False) and args.command in {
             "scan", "download", "transcribe", "summarize", "questions", "final-exam", "recording",
             "recordings", "export", "import",
         }:
@@ -495,10 +579,30 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(scan_output(catalog), ensure_ascii=False, indent=2) if args.json else format_scan(catalog))
             return 0
 
-        scan_remote(client, public, [args.course_id])
+        if not args.dry_run:
+            scan_remote(client, public, [args.course_id])
         files = client.list_files(args.course_id)
+        if args.activity:
+            selected = set(args.activity)
+            files = [item for item in files if item.activity_id in selected]
+            missing = selected - {item.activity_id for item in files}
+            if missing:
+                ids = ", ".join(map(str, sorted(missing)))
+                raise MoodleError(f"no downloadable files for activity ID(s) {ids} in course {args.course_id}")
+        backed_up = set()
+        if args.skip_backed_up and files:
+            backed_up = backed_up_downloads(args.skip_backed_up, args.course_id, files)
+            files = [item for item in files if item not in backed_up]
+        if args.dry_run:
+            _show_download_preview(
+                public, args.course_id, files, backed_up, overwrite=args.overwrite, as_json=args.json,
+            )
+            return 0
+        if args.skip_backed_up:
+            print(f"Skipped {len(backed_up)} LMS file entries with copies on the backup.", file=sys.stderr)
         if not files:
-            print("No downloadable files were found.")
+            message = "All selected files are on the backup." if backed_up else "No downloadable files were found."
+            print("[]" if args.json and backed_up else message)
             return 0
         downloaded: list[str] = []
         for number, item in enumerate(files, 1):

@@ -572,6 +572,8 @@ def _capture_browser_session(args: argparse.Namespace) -> tuple[str, str]:
 def _authenticate_browser_session(
     args: argparse.Namespace,
     saved: tuple[str, str] | None = None,
+    *,
+    persist: bool = True,
 ) -> tuple[MoodleClient, str]:
     from_saved = saved is not None and not args.refresh_session
     if from_saved:
@@ -603,19 +605,12 @@ def _authenticate_browser_session(
             browser_user_agent=user_agent,
         )
         mode = client.authenticate()
-    _save_env_values(
-        args.env_file,
-        {
-            ENV_KEYS["login_url"]: _browser_login_url(args),
-            ENV_KEYS["user_agent"]: user_agent,
-            ENV_KEYS["cookie"]: cookie_header,
-        },
-    )
-    args.env_values.update(
-        {
-            ENV_KEYS["login_url"]: _browser_login_url(args),
-            ENV_KEYS["user_agent"]: user_agent,
-            ENV_KEYS["cookie"]: cookie_header,
-        }
-    )
+    session_values = {
+        ENV_KEYS["login_url"]: _browser_login_url(args),
+        ENV_KEYS["user_agent"]: user_agent,
+        ENV_KEYS["cookie"]: cookie_header,
+    }
+    if persist:
+        _save_env_values(args.env_file, session_values)
+    args.env_values.update(session_values)
     return client, mode

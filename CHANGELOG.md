@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented here.
 
+## 0.17.0 - 2026-12-17
+
+- Compare public libraries by course and activity using local manifests or compressed SFTP, with suggested next commands.
+- Download selected Moodle activities with repeatable `--activity` options.
+- Verify matching backup paths and skip them in comparison suggestions or with `download --skip-backed-up`.
+- Preview course file transfers with `download --dry-run` without changing the library.
+
 ## 0.16.4 - 2026-11-22
 
 - Discover Moodle resources that redirect to a download by reading their response headers. Use the advertised filename, media type, and size when available.
