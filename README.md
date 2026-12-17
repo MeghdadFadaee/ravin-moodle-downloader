@@ -190,6 +190,26 @@ manifests alone. Older SSH hosts with BusyBox `touch` may also update the
 file's access time. JSON output records the previous and restored modification
 times for each repair.
 
+To repair a library from a trusted copy of the same library:
+
+```bash
+ravin verify-public /path/to/repair --repair-from 'ssh-alias:/path/to/backup/public'
+```
+
+Either location can be local or SSH. Ravin restores matching paths for missing
+or damaged files and metadata, checks the trusted copy against the target's
+recorded size and checksum when available, and verifies the target again.
+If the catalog is unreadable, Ravin uses the trusted copy's catalog. Files
+without a usable matching copy remain in the report. Choose this mode only
+when you intend to bring back missing media, including intentionally
+offloaded files.
+
+Use `--repair-pdfs` to rebuild missing or stale course PDFs from the target's
+existing summaries. This also runs as part of `--repair-from`. PDF generation
+requires the PDF extra and Playwright Chromium on the machine running Ravin.
+Repair replaces individual files after staging them and publishes regenerated
+PDF metadata after the PDF.
+
 `scan` replaces the former separate course-listing, file-listing, and library-generation commands. It reads the LMS structure, reconciles everything already present on disk, and writes the JSON manifests consumed by the static site.
 
 When an LMS activity redirects to a file, online scanning uses the file's response headers. Use `ravin download COURSE_ID` to transfer the file contents.
@@ -620,7 +640,7 @@ ravin export [--output ARCHIVE.zip] [--include-videos] [--public PATH]
 ravin import URL [--timeout SECONDS] [--json] [--public PATH]
 ravin sync-public [--destination USER@HOST:PATH] [--dry-run] [--delete] [--public PATH]
 ravin compare-public [COURSE_ID ...] [--backup PATH_OR_SSH_DESTINATION] [--manifest-only] [--json] [--public PATH]
-ravin verify-public [PATH_OR_SSH_DESTINATION] [--repair-timestamps] [--json]
+ravin verify-public [PATH_OR_SSH_DESTINATION] [--repair-timestamps] [--repair-pdfs] [--repair-from LIBRARY] [--json]
 ravin serve [--host ADDRESS] [--port PORT] [--open] [--public PATH]
 ```
 

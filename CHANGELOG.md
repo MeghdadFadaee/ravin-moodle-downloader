@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented here.
 
+## 0.19.0 - 2026-12-18
+
+- Restore verified files and damaged library metadata from a trusted library with `verify-public --repair-from`.
+- Regenerate missing or stale course PDFs with `verify-public --repair-pdfs`.
+
 ## 0.18.0 - 2026-12-18
 
 - Verify local and SSH libraries against their catalogs, manifests, and study artifact metadata using `verify-public`.

@@ -35,6 +35,7 @@ ISSUE_LABELS = {
     "invalid_metadata": "Invalid metadata or links",
     "pdf_source_mismatch": "Course PDF source mismatches",
     "repair_failed": "Timestamp repairs that could not be completed",
+    "file_repair_failed": "Files that could not be repaired",
 }
 
 
@@ -296,6 +297,9 @@ class Verification:
         self.requests: dict[str, str] = {}
         self.expected: dict[str, set[tuple[str, int | str]]] = defaultdict(set)
         self.facts: dict[str, FileFacts] = {}
+        self.catalog: dict[int, dict[str, Any]] = {}
+        self.courses: dict[int, dict[str, Any]] = {}
+        self.pdf_checks: dict[str, tuple[dict[str, Any], list[tuple[str, str, str]]]] = {}
         self.examined: set[str] = set()
         self.issues: list[dict[str, Any]] = []
         self.progress = progress
@@ -422,50 +426,63 @@ class Verification:
         return repaired
 
 
-def verify_public(
-    target: str, *, repair_timestamps: bool = False, progress: Progress | None = None,
-) -> dict[str, Any]:
+def _collect_course(
+    verification: Verification, course_id: int, course: dict[str, Any], catalog_row: dict[str, Any],
+    metadata_paths: set[str], pdf_checks: dict[str, tuple[dict[str, Any], list[tuple[str, str, str]]]],
+) -> None:
+    manifest = f"courses/{course_id}/manifest.json"
+    if catalog_row.get("manifest_url", manifest) != manifest:
+        verification.issue("courses/catalog.json", f"manifest URL does not match course {course_id}")
+    summaries: dict[str, tuple[str, str, str]] = {}
+    for section in _objects(course.get("sections"), f"sections in {manifest}"):
+        chapter = section.get("title") or section.get("name") or ""
+        for row in _objects(section.get("items"), f"items in {manifest}"):
+            url = row.get("local_url")
+            download_state = _object(row.get("state", {}), manifest).get("download")
+            if url:
+                if name := verification.url(url, course_id, manifest):
+                    size = row.get("local_bytes", row.get("size"))
+                    verification.add(name, size=size)
+                    if download_state == "complete":
+                        verification.add(name, size=row.get("remote_size"))
+            elif download_state == "complete" or row.get("downloaded"):
+                verification.issue(manifest, f"activity {row.get('activity_id')} has no downloaded file URL")
+            for version in _objects(row.get("file_versions", []), f"file versions in {manifest}"):
+                if name := verification.url(version.get("url"), course_id, manifest):
+                    verification.add(name, size=version.get("size"), mtime_ns=version.get("mtime_ns"))
+            for kind, artifact in _object(row.get("artifacts", {}), manifest).items():
+                if name := verification.url(_object(artifact, manifest).get("url"), course_id, manifest):
+                    metadata = kind in {"transcript_metadata", "summary_metadata"}
+                    verification.add(name, "read" if metadata else "stat", size=artifact.get("size"))
+                    if metadata:
+                        metadata_paths.add(name)
+                    elif kind == "summary":
+                        summaries.setdefault(name, (chapter, row.get("title") or "", name))
+    for pdf in (course.get("summary_pdf"), catalog_row.get("summary_pdf")):
+        if pdf is not None and (name := verification.url(_object(pdf, manifest).get("url"), course_id, manifest)):
+            verification.add(name, size=pdf.get("size"))
+            sidecar = str(PurePosixPath(name).with_suffix(".meta.json"))
+            verification.add(sidecar, "read")
+            pdf_checks[sidecar] = (course, list(summaries.values()))
+
+
+def inspect_public(target: str, progress: Progress | None = None) -> Verification:
     verification = Verification(target, progress)
     if progress:
         progress("Reading catalog and course manifests", 0, 0)
-    catalog, courses = _library_manifests(target, set())
+    problems: dict[str, str] = {}
+    catalog, courses = _library_manifests(target, set(), problems=problems)
+    verification.courses = courses
+    verification.catalog = catalog
+    for name, message in problems.items():
+        verification.issue(name, message)
     metadata_paths: set[str] = set()
     pdf_checks: dict[str, tuple[dict[str, Any], list[tuple[str, str, str]]]] = {}
     for course_id, course in courses.items():
-        manifest = f"courses/{course_id}/manifest.json"
-        if catalog[course_id].get("manifest_url", manifest) != manifest:
-            verification.issue(manifest, "catalog manifest URL does not match the course")
-        summaries: dict[str, tuple[str, str, str]] = {}
-        for section in _objects(course.get("sections"), f"sections in {manifest}"):
-            chapter = section.get("title") or section.get("name") or ""
-            for row in _objects(section.get("items"), f"items in {manifest}"):
-                url = row.get("local_url")
-                download_state = _object(row.get("state", {}), manifest).get("download")
-                if url:
-                    if name := verification.url(url, course_id, manifest):
-                        size = row.get("local_bytes", row.get("size"))
-                        verification.add(name, size=size)
-                        if download_state == "complete":
-                            verification.add(name, size=row.get("remote_size"))
-                elif download_state == "complete" or row.get("downloaded"):
-                    verification.issue(manifest, f"activity {row.get('activity_id')} has no downloaded file URL")
-                for version in _objects(row.get("file_versions", []), f"file versions in {manifest}"):
-                    if name := verification.url(version.get("url"), course_id, manifest):
-                        verification.add(name, size=version.get("size"), mtime_ns=version.get("mtime_ns"))
-                for kind, artifact in _object(row.get("artifacts", {}), manifest).items():
-                    if name := verification.url(_object(artifact, manifest).get("url"), course_id, manifest):
-                        metadata = kind in {"transcript_metadata", "summary_metadata"}
-                        verification.add(name, "read" if metadata else "stat", size=artifact.get("size"))
-                        if metadata:
-                            metadata_paths.add(name)
-                        elif kind == "summary":
-                            summaries.setdefault(name, (chapter, row.get("title") or "", name))
-        for pdf in (course.get("summary_pdf"), catalog[course_id].get("summary_pdf")):
-            if pdf is not None and (name := verification.url(_object(pdf, manifest).get("url"), course_id, manifest)):
-                verification.add(name, size=pdf.get("size"))
-                sidecar = str(PurePosixPath(name).with_suffix(".meta.json"))
-                verification.add(sidecar, "read")
-                pdf_checks[sidecar] = (course, list(summaries.values()))
+        try:
+            _collect_course(verification, course_id, course, catalog[course_id], metadata_paths, pdf_checks)
+        except MoodleError as exc:
+            verification.issue(f"courses/{course_id}/manifest.json", str(exc))
 
     verification.probe("Checking manifest files")
     for name in sorted(metadata_paths):
@@ -513,19 +530,34 @@ def verify_public(
             digest = source_digest_bytes(str(course.get("fullname", "")), content)
             if metadata.get("source_sha256") != digest:
                 verification.issue(sidecar, "recorded summary source SHA-256 does not match", "pdf_source_mismatch")
-    repaired = verification.repair_timestamps() if repair_timestamps else []
-    verification.check_fields()
+    verification.pdf_checks = pdf_checks
+    return verification
+
+
+def verification_report(
+    verification: Verification, *, timestamps: list[dict[str, Any]] | None = None,
+    files_repaired: list[str] | None = None, pdfs_regenerated: list[str] | None = None,
+) -> dict[str, Any]:
     unique = {(i["category"], i["path"], i["message"]): i for i in verification.issues}
     issues = [unique[key] for key in sorted(unique)]
     totals = Counter(issue["category"] for issue in issues)
     return {
-        "target": target, "courses_checked": len(courses), "files_checked": len(verification.facts),
-        "status": "needs_attention" if issues else "passed",
+        "target": verification.target, "courses_checked": len(verification.courses),
+        "files_checked": len(verification.facts), "status": "needs_attention" if issues else "passed",
         "files_examined": len(verification.examined), "issue_count": len(issues),
         "issues_by_type": {category: totals[category] for category in ISSUE_LABELS if totals[category]},
-        "timestamps_repaired": repaired,
-        "issues": issues,
+        "timestamps_repaired": timestamps or [], "files_repaired": files_repaired or [],
+        "pdfs_regenerated": pdfs_regenerated or [], "issues": issues,
     }
+
+
+def verify_public(
+    target: str, *, repair_timestamps: bool = False, progress: Progress | None = None,
+) -> dict[str, Any]:
+    verification = inspect_public(target, progress)
+    timestamps = verification.repair_timestamps() if repair_timestamps else []
+    verification.check_fields()
+    return verification_report(verification, timestamps=timestamps)
 
 
 def _format_issue(issue: dict[str, Any]) -> str:
@@ -552,6 +584,10 @@ def format_verification(result: dict[str, Any]) -> str:
     ]
     if result["timestamps_repaired"]:
         metrics.append(("Timestamps restored", len(result["timestamps_repaired"])))
+    if result["files_repaired"]:
+        metrics.append(("Files restored", len(result["files_repaired"])))
+    if result["pdfs_regenerated"]:
+        metrics.append(("Course PDFs rebuilt", len(result["pdfs_regenerated"])))
     lines.extend(f"  {label:<26}{value:>8,}" for label, value in metrics)
     if result["issues_by_type"]:
         lines.extend(("", "Issues by type"))

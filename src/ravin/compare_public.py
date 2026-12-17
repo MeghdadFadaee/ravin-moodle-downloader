@@ -68,7 +68,9 @@ def _manifest(root: Path, course_id: int) -> dict[str, Any]:
     return course
 
 
-def _sftp_get(executable: str, host: str, remote: str, root: Path, paths: list[str]) -> None:
+def _sftp_get(
+    executable: str, host: str, remote: str, root: Path, paths: list[str], *, allow_missing: bool = False,
+) -> None:
     # Batch syntax is interpreted by sftp, with no remote shell involved.
     if any(character in remote for character in "\r\n\0"):
         raise MoodleError("invalid newline or NUL in the SSH backup directory")
@@ -76,7 +78,7 @@ def _sftp_get(executable: str, host: str, remote: str, root: Path, paths: list[s
     commands = [f'cd "{quoted_remote}"']
     for path in paths:
         (root / path).parent.mkdir(parents=True, exist_ok=True)
-        commands.append(f"get {path} {path}")
+        commands.append(f"{'-' if allow_missing else ''}get {path} {path}")
     try:
         result = subprocess.run(
             [executable, "-C", "-b", "-", host], input="\n".join(commands) + "\n",
@@ -100,15 +102,33 @@ def _backup_target(backup: str) -> tuple[str, str] | None:
 
 
 def _library_manifests(
-    backup: str, selected: set[int],
+    backup: str, selected: set[int], *, problems: dict[str, str] | None = None,
 ) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
+    def catalog_from(root: Path) -> dict[int, dict[str, Any]]:
+        try:
+            return _catalog_entries(root)
+        except MoodleError as exc:
+            if problems is None:
+                raise
+            problems["courses/catalog.json"] = str(exc)
+            return {}
+
+    def courses_from(root: Path, ids: set[int]) -> dict[int, dict[str, Any]]:
+        courses = {}
+        for course_id in sorted(selected & ids if selected else ids):
+            try:
+                courses[course_id] = _manifest(root, course_id)
+            except MoodleError as exc:
+                if problems is None:
+                    raise
+                problems[f"courses/{course_id}/manifest.json"] = str(exc)
+        return courses
+
     target = _backup_target(backup)
     if not target:
         root = Path(backup).expanduser().resolve()
-        catalog = _catalog_entries(root)
-        ids = set(catalog)
-        requested = selected & ids if selected else ids
-        return catalog, {course_id: _manifest(root, course_id) for course_id in sorted(requested)}
+        catalog = catalog_from(root)
+        return catalog, courses_from(root, set(catalog))
 
     host, remote = target
     executable = shutil.which("sftp")
@@ -116,13 +136,15 @@ def _library_manifests(
         raise MoodleError("sftp is not installed locally; you can also compare a local backup directory")
     with TemporaryDirectory(prefix="ravin-compare-") as directory:
         root = Path(directory)
-        _sftp_get(executable, host, remote, root, ["courses/catalog.json"])
-        catalog = _catalog_entries(root)
+        options = {"allow_missing": True} if problems is not None else {}
+        _sftp_get(executable, host, remote, root, ["courses/catalog.json"], **options)
+        catalog = catalog_from(root)
         ids = set(catalog)
         requested = sorted(selected & ids if selected else ids)
         if requested:
-            _sftp_get(executable, host, remote, root, [f"courses/{course_id}/manifest.json" for course_id in requested])
-        return catalog, {course_id: _manifest(root, course_id) for course_id in requested}
+            paths = [f"courses/{course_id}/manifest.json" for course_id in requested]
+            _sftp_get(executable, host, remote, root, paths, **options)
+        return catalog, courses_from(root, ids)
 
 
 def _backup_courses(backup: str, selected: set[int]) -> tuple[set[int], dict[int, dict[str, Any]]]:

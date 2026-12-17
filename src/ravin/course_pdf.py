@@ -93,19 +93,27 @@ tr,blockquote {break-inside:avoid;} a {color:#245b8c;}
 
 def create_course_pdf(public: Path, course_id: int) -> dict:
     """Atomically replace the course PDF and refresh Library manifests."""
-    from .scan import _atomic_json
     public = public.expanduser().resolve()
     scan_offline(public, [course_id])
     course = _read_json_object(public / "courses" / str(course_id) / "manifest.json")["course"]
+    target = public / "courses" / str(course_id) / "artifacts" / "summaries.fa.pdf"
+    count = render_course_pdf(public, course, target)
+    scan_offline(public, [course_id])
+    return {"course_id": course_id, "path": str(target), "summary_count": count}
+
+
+def render_course_pdf(public: Path, course: dict, target: Path) -> int:
+    """Render the PDF and its source metadata without reconciling manifests."""
+    from .scan import _atomic_json
+
     sources = summary_sources(public, course)
     if not sources:
-        raise MoodleError(f"course {course_id} has no non-empty summaries; run `ravin summarize {course_id}` first")
+        raise MoodleError(f"course {course['id']} has no non-empty summaries; run `ravin summarize {course['id']}` first")
     try:
         from playwright.sync_api import sync_playwright, Error
         html = render_html(course, sources)
     except ImportError as exc:
         raise MoodleError('PDF support requires `pip install "ravin-moodle-downloader[pdf]"` and `python -m playwright install chromium`') from exc
-    target = public / "courses" / str(course_id) / "artifacts" / "summaries.fa.pdf"
     target.parent.mkdir(parents=True, exist_ok=True)
     digest = source_digest(course, sources)
     try:
@@ -128,5 +136,4 @@ def create_course_pdf(public: Path, course_id: int) -> dict:
     except Error as exc:
         raise MoodleError(f"PDF rendering failed; install Chromium with `python -m playwright install chromium`: {exc}") from exc
     _atomic_json(target.with_suffix(".meta.json"), {"source_sha256": digest, "summary_count": len(sources)})
-    scan_offline(public, [course_id])
-    return {"course_id": course_id, "path": str(target), "summary_count": len(sources)}
+    return len(sources)

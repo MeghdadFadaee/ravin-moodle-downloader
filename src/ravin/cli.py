@@ -304,6 +304,12 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument(
         "--repair-timestamps", action="store_true", help="restore recorded modification times after verifying file metadata",
     )
+    verify_parser.add_argument(
+        "--repair-from", metavar="LIBRARY", help="repair from a trusted local or SSH copy of the same library",
+    )
+    verify_parser.add_argument(
+        "--repair-pdfs", action="store_true", help="regenerate missing or stale course PDFs from the target's summaries",
+    )
 
     serve_parser = subparsers.add_parser("serve", help="serve the public learning library locally")
     serve_parser.add_argument("--public", type=Path, default=Path("public"), help="public web root")
@@ -438,7 +444,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "verify-public":
             progress = VerificationProgress(sys.stderr) if sys.stderr.isatty() else None
             try:
-                result = verify_public(args.target, repair_timestamps=args.repair_timestamps, progress=progress)
+                if args.repair_from or args.repair_pdfs:
+                    from .repair_public import repair_public
+                    result = repair_public(
+                        args.target, trusted=args.repair_from, progress=progress,
+                        repair_pdfs=bool(args.repair_from or args.repair_pdfs),
+                        repair_timestamps=bool(args.repair_from or args.repair_timestamps),
+                    )
+                else:
+                    result = verify_public(args.target, repair_timestamps=args.repair_timestamps, progress=progress)
             finally:
                 if progress:
                     progress.close()

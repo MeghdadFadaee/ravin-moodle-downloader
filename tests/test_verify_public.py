@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from urllib.parse import quote
 
 from ravin.cli import main
 from ravin.course_pdf import source_digest_bytes
+from ravin.repair_public import RepairLibrary
 
 
 class VerifyPublicTests(unittest.TestCase):
@@ -206,3 +208,95 @@ class VerifyPublicTests(unittest.TestCase):
         self.assertEqual(status, 0, report["issues"])
         self.assertEqual(len(report["timestamps_repaired"]), 1)
         self.assertEqual(int(self.video.stat().st_mtime), int(original.st_mtime))
+
+    def test_repairs_missing_corrupt_and_malformed_files_from_a_trusted_library(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trusted = Path(directory) / "backup"
+            shutil.copytree(self.root, trusted)
+            self.video.unlink()
+            self.transcript.write_bytes(b"x" * self.transcript.stat().st_size)
+            transcript_metadata = self.artifacts / "transcript.meta.json"
+            transcript_metadata.write_text("{", encoding="utf-8")
+            status, report = self.verify(str(self.root), "--repair-from", str(trusted))
+            self.assertEqual(status, 0, report["issues"])
+            self.assertEqual(set(report["files_repaired"]), {
+                path.relative_to(self.root).as_posix()
+                for path in (self.video, self.transcript, transcript_metadata)
+            })
+            self.assertEqual(self.video.read_bytes(), b"synthetic-video")
+            self.assertEqual(self.transcript.read_bytes(), b"synthetic transcript")
+
+    def test_recovers_an_unreadable_catalog_and_course_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trusted = Path(directory) / "backup"
+            shutil.copytree(self.root, trusted)
+            (self.root / "courses/catalog.json").write_text("{", encoding="utf-8")
+            (self.course_dir / "manifest.json").unlink()
+            status, report = self.verify(str(self.root), "--repair-from", str(trusted))
+            self.assertEqual(status, 0, report["issues"])
+            self.assertEqual(report["files_repaired"], ["courses/catalog.json", "courses/44/manifest.json"])
+
+    def test_refuses_a_trusted_file_that_disagrees_with_target_checksum(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trusted = Path(directory) / "backup"
+            shutil.copytree(self.root, trusted)
+            original = self.transcript.read_bytes()
+            other = b"x" * len(original)
+            (trusted / self.transcript.relative_to(self.root)).write_bytes(other)
+            sidecar = trusted / self.artifacts.relative_to(self.root) / "summary.meta.json"
+            self.write(sidecar, {
+                "source": self.transcript.name, "source_size": len(other),
+                "source_sha256": hashlib.sha256(other).hexdigest(),
+            })
+            manifest = trusted / "courses/44/manifest.json"
+            course = json.loads(manifest.read_text())
+            course["course"]["sections"][0]["items"][0]["artifacts"]["summary_metadata"]["size"] = sidecar.stat().st_size
+            self.write(manifest, course)
+            self.transcript.unlink()
+            status, report = self.verify(str(self.root), "--repair-from", str(trusted))
+            self.assertEqual(status, 1)
+            self.assertFalse(self.transcript.exists())
+            self.assertTrue(any("trusted copy does not match" in item["message"] for item in report["issues"]))
+
+    def test_regenerates_pdf_from_the_targets_summaries(self) -> None:
+        pdf = self.course_dir / "summaries.fa.pdf"
+        changed_summary = b"updated summary!"
+        (self.artifacts / "summary.fa.md").write_bytes(changed_summary)
+        manifest_path = self.course_dir / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["course"]["sections"][0]["items"][0]["artifacts"]["summary"]["size"] = len(changed_summary)
+        self.write(manifest_path, manifest)
+
+        def fake_renderer(root, course, target):
+            staged = root / (self.artifacts / "summary.fa.md").relative_to(self.root)
+            self.assertEqual(staged.read_bytes(), changed_summary)
+            target.write_bytes(b"rebuilt synthetic pdf")
+            self.write(target.with_suffix(".meta.json"), {
+                "summary_count": 1,
+                "source_sha256": source_digest_bytes(course["fullname"], [("Chapter", "Class", changed_summary)]),
+            })
+            return 1
+
+        with patch("ravin.repair_public.render_course_pdf", side_effect=fake_renderer):
+            status, report = self.verify(str(self.root), "--repair-pdfs")
+        self.assertEqual(status, 0, report["issues"])
+        self.assertEqual(report["pdfs_regenerated"], ["courses/44/summaries.fa.pdf"])
+        self.assertEqual(pdf.read_bytes(), b"rebuilt synthetic pdf")
+
+    def test_ssh_transfer_stages_then_replaces_a_file_with_a_quoted_name(self) -> None:
+        real_run = subprocess.run
+        remote = RepairLibrary(f"example-backup:{self.root}")
+        source = self.root / "payload"
+        source.write_bytes(b"fixed\x00media")
+        copied = self.root / "copy"
+        relative = self.video.relative_to(self.root).as_posix()
+
+        def remote_run(command, **kwargs):
+            self.assertEqual(command[-2], "example-backup")
+            return real_run(["sh", "-c", command[-1]], **kwargs)
+
+        with patch("ravin.repair_public.subprocess.run", side_effect=remote_run):
+            remote.publish(relative, source)
+            remote.fetch(relative, copied)
+        self.assertEqual(copied.read_bytes(), source.read_bytes())
+        self.assertEqual(list(self.video.parent.glob(".ravin-repair-*")), [])
